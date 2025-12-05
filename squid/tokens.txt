@@ -1,0 +1,137 @@
+SQUID
+Sql QUery Interface Definition
+
+
+tokens :
+
+name - desc
+
+constdecl - declares a constant
+querydecl - declares a query
+// - comment
+int - signed integer
+uint - unsigned integer
+float - float
+string - string
+bool - boolean
+{} - opening and closing braces
+paramdecl - declares a parameter
+constraintdecl - declares a constraint
+-> - applied to operator
+value - value requirement specifier
+size - size requirement specifier
+== - exact match operator
+> - greater than operator
+< - less than operator
+>= - greater than or equal operator
+<= - less than or equal operator
+= - assign operator
+and - logical and operator
+or - logical or operator
+! - unary logical not operator
+- - unary invert operator
+- - binary substract operator
++ - binary add operator
+* - binary multiply operator
+() - opening and closing parentheses
+default - default parameter value specifier
+fileref - refers to file
+enforce - file existence is enforced at validation time
+include - pasts the content of the file passed in parameter in place. Useful for splitting squid files
+
+-- String-specific operators
+begin - begin with operator
+end - ends with operator
+contains - contains operator
+in - inside of operator
+--
+
+true - true boolean immediate
+false - false boolean immediate
+
+-- unnamed tokens --
+identifier - any identifier (referring to variables e.g)
+immediatestr - immediate string
+immediateint - immediate integer
+immediateuint - immediate uint
+immediatefloat - immediate float
+
+Times :
+Lexing -> Parsing -> Validation -> Definition -> Building
+...			...		 grammar/sem	param assign inplace copy of values
+
+Operator precedence :
+(expression) > * || / > + || - > String Specific Operators > Comparaison Operators > and > or 
+
+examples of squid file :
+
+--- constants.squid ---
+constdecl uint default_user_age = 18
+constdecl string default_user_name = "unnamed"
+constdecl uint default_id = 0
+constdecl max_username_length = 255
+constdecl uint min_user_age = 18
+constdecl uint max_user_age = 100
+---
+
+--- users.squid ---
+include "constants.squid"
+
+querydecl add_user
+{
+	fileref "add_user.sql" enforce			// Enforce means the existence of the referenced file is enforced at validation time. When the squid file is being validated
+
+	paramdecl uint age default default_user_age
+	paramdecl string user_name default default_user_name
+	paramdecl uint user_id default default_id
+
+	constraintdecl age -> value > min_user_age and value < 100
+	constraintdecl user_name -> size < max_username_length
+}
+
+fileref <ImmediateString> => PRVALUE;
+
+querydecl add_driver
+{
+	fileref "add_driver.sql"
+	
+	paramdecl string user_name default default_user_name
+	paramdecl uint age
+	paramdecl uint license_age
+
+	constaintdecl license_age -> value < (age - 18)			// User can only have obtained their license at least since they're 18
+}
+---
+SQL Files examples :
+All occurrences of <<<parameter>>> Will be replaced by the set value of the given parameter as described in the SQUID file
+-- add_user.sql ---
+INSERT INTO users (age, username, id) VALUES (<<<age>>>, <<<user_name>>>, <<<user_id>>>);
+---
+
+CPP File example :
+--- user_management.cpp ---
+
+squid::Squid users_squid;
+
+// If a query marked which fileref was marked with enforce, fileref's cannot be found, this function will fail, and the file's parsing will be aborted. Dev should check for return value. Not done here for simplicity
+users_squid.from_file("users.squid");
+
+// This function returns a std::expected<squid::Query, squid::Error>, not reflected there for simplicity, this is pseudo-code !!! Dev should check if no errors were encountered
+// This function can fail if the requested query does not exist
+squid::Query add_user_query = users_squid.query("add_user");
+
+// If a parameter constraint is violated, this function will fail, and status.success will be false, status.error will hold which parameter violated its constraint
+// Furthermore if a parameter type is violated (typecheck fails), the function will fail and status.success will be false, status.error will hold which parameter failed the type check (not all parameters who failed ! the first one that did !!)
+squid::Status status = add_user_query.setParam({"age", 21}, {"user_name", "John"}, {"user_id", 7});
+
+if (!status.success)
+{
+	std::println("Error : {}", status.error.what());
+}
+
+std::expected<std::string, squid::Error> built_query_result = add_user_query.build();
+
+// Check if it holds a string, if so the string will contain the SQL query referenced, with parameters replaced and correctly/securely escaped, proceed to send the query to the SQL engine
+// Here with the given parameters the query looks like that now (stored in the string) :
+
+// INSERT INTO users (age, username, id) VALUES (21, 'John', 7)
